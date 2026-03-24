@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (UID)
+    // Fields:
+    //   - uid: string (required) - Unique identifier for the user.
+    //   - displayName: string (required) - User's display name.
+    //   - email: string (required, email format) - User's email address.
+    //   - photoURL: string (optional) - URL to the user's profile photo.
+    //   - role: string (required, enum: admin, user, guest) - User's role in the app.
+    //   - createdAt: timestamp (required) - When the user account was created.
+    //
+    // Collection: assets
+    // Document ID: assetId
+    // Fields:
+    //   - userId: string (required) - Owner's UID.
+    //   - type: string (required, enum: gold, silver, diamond) - Type of asset.
+    //   - name: string (required) - Name of the asset.
+    //   - amount: number (required, positive) - Quantity.
+    //   - unit: string (required) - Unit of measurement.
+    //   - value: number (required, positive) - Current estimated value in USD.
+    //   - updatedAt: timestamp (required) - Last time the value was updated.
+    //
+    // Collection: transactions
+    // Document ID: transactionId
+    // Fields:
+    //   - userId: string (required) - User's UID.
+    //   - type: string (required, enum: buy, sell, deposit, withdraw) - Transaction type.
+    //   - assetType: string (required, enum: gold, silver, diamond, cash) - Asset involved.
+    //   - amount: number (required, positive) - Amount of asset.
+    //   - value: number (required, positive) - Monetary value in USD.
+    //   - status: string (required, enum: completed, pending, failed) - Status.
+    //   - timestamp: timestamp (required) - When the transaction occurred.
+    //
+    // Collection: posts
+    // Document ID: postId
+    // Fields:
+    //   - authorUid: string (required) - Author's UID.
+    //   - authorName: string (required) - Author's display name.
+    //   - authorPhoto: string (optional) - Author's profile photo URL.
+    //   - content: string (required, max 1000 chars) - Content of the post.
+    //   - likesCount: int (required, non-negative) - Number of likes.
+    //   - commentsCount: int (required, non-negative) - Number of comments.
+    //   - createdAt: timestamp (required) - When the post was created.
+    //
+    // Collection: investmentPlans
+    // Document ID: planId
+    // Fields:
+    //   - userId: string (required) - User's UID.
+    //   - name: string (required) - Plan name.
+    //   - assetType: string (required, enum: gold, silver, diamond) - Target asset.
+    //   - monthlyAmount: number (required, positive) - Amount to invest monthly.
+    //   - status: string (required, enum: active, paused) - Plan status.
+    //   - createdAt: timestamp (required) - When the plan was created.
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "kalfuna70@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'displayName', 'email', 'role', 'createdAt']) &&
+             hasOnlyAllowedFields(['uid', 'displayName', 'email', 'photoURL', 'role', 'createdAt']) &&
+             data.uid is string && data.uid.size() > 0 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
+             isValidEmail(data.email) &&
+             data.role in ['admin', 'user', 'guest'] &&
+             data.createdAt is timestamp &&
+             (data.photoURL == null || isValidUrl(data.photoURL));
+    }
+
+    function isValidAsset(data) {
+      return hasRequiredFields(['userId', 'type', 'name', 'amount', 'unit', 'value', 'updatedAt']) &&
+             hasOnlyAllowedFields(['userId', 'type', 'name', 'amount', 'unit', 'value', 'updatedAt']) &&
+             data.userId is string &&
+             data.type in ['gold', 'silver', 'diamond'] &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.amount is number && data.amount >= 0 &&
+             data.unit is string &&
+             data.value is number && data.value >= 0 &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return hasRequiredFields(['userId', 'type', 'assetType', 'amount', 'value', 'status', 'timestamp']) &&
+             hasOnlyAllowedFields(['userId', 'type', 'assetType', 'amount', 'value', 'status', 'timestamp']) &&
+             data.userId is string &&
+             data.type in ['buy', 'sell', 'deposit', 'withdraw'] &&
+             data.assetType in ['gold', 'silver', 'diamond', 'cash'] &&
+             data.amount is number && data.amount >= 0 &&
+             data.value is number && data.value >= 0 &&
+             data.status in ['completed', 'pending', 'failed'] &&
+             data.timestamp is timestamp;
+    }
+
+    function isValidPost(data) {
+      return hasRequiredFields(['authorUid', 'authorName', 'content', 'likesCount', 'commentsCount', 'createdAt']) &&
+             hasOnlyAllowedFields(['authorUid', 'authorName', 'authorPhoto', 'content', 'likesCount', 'commentsCount', 'createdAt']) &&
+             data.authorUid is string &&
+             data.authorName is string && data.authorName.size() > 0 && data.authorName.size() < 100 &&
+             data.content is string && data.content.size() > 0 && data.content.size() < 2000 &&
+             data.likesCount is int && data.likesCount >= 0 &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.createdAt is timestamp &&
+             (data.authorPhoto == null || isValidUrl(data.authorPhoto));
+    }
+
+    function isValidInvestmentPlan(data) {
+      return hasRequiredFields(['userId', 'name', 'assetType', 'monthlyAmount', 'status', 'createdAt']) &&
+             hasOnlyAllowedFields(['userId', 'name', 'assetType', 'monthlyAmount', 'status', 'createdAt']) &&
+             data.userId is string &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.assetType in ['gold', 'silver', 'diamond'] &&
+             data.monthlyAmount is number && data.monthlyAmount > 0 &&
+             data.status in ['active', 'paused'] &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == 'user';
+      allow update: if (isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == resource.data.role) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /assets/{assetId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(request.resource.data.userId) && isValidAsset(request.resource.data);
+      allow update: if isAuthenticated() && (isOwner(resource.data.userId) && isValidAsset(request.resource.data) && request.resource.data.userId == resource.data.userId) || isAdmin();
+      allow delete: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(request.resource.data.userId) && isValidTransaction(request.resource.data);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    match /posts/{postId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(request.resource.data.authorUid) && isValidPost(request.resource.data) && request.resource.data.likesCount == 0 && request.resource.data.commentsCount == 0;
+      allow update: if isAuthenticated() && (
+        (isOwner(resource.data.authorUid) && isValidPost(request.resource.data) && request.resource.data.authorUid == resource.data.authorUid) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'commentsCount'])) ||
+        isAdmin()
+      );
+      allow delete: if isAuthenticated() && (isOwner(resource.data.authorUid) || isAdmin());
+    }
+
+    match /investmentPlans/{planId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+      allow create: if isAuthenticated() && isOwner(request.resource.data.userId) && isValidInvestmentPlan(request.resource.data);
+      allow update: if isAuthenticated() && (isOwner(resource.data.userId) && isValidInvestmentPlan(request.resource.data) && request.resource.data.userId == resource.data.userId) || isAdmin();
+      allow delete: if isAuthenticated() && (isOwner(resource.data.userId) || isAdmin());
+    }
+
+    // Default deny
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
